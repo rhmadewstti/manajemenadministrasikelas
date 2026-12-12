@@ -4813,8 +4813,10 @@ window.__halamanAktif = pageId;
             }
             else if (pageId === 'jadwal') {
                 renderJadwalAesthetic();
-            }
-            else if (pageId === 'denah') {
+            } else if (pageId === 'jadwal') {
+    renderJadwalAesthetic();
+    muatJadwalPembelajaranDariServer();
+}            else if (pageId === 'denah') {
                 renderDenahKelas();
             }
 else if (pageId === 'nilai') {
@@ -8450,14 +8452,6 @@ function renderJadwalAesthetic() {
             jadwalPerHari[hari] = [];
         }
 
-        // Hilangkan baris kosong lama agar tabel lebih rapi.
-        jadwalPerHari[hari] = jadwalPerHari[hari].filter(item =>
-            item && (
-                String(item.kelas || "").trim() ||
-                String(item.durasi || "").trim() ||
-                String(item.pukul || "").trim()
-            )
-        );
 
         // Setiap hari minimal memiliki satu baris input.
         if (jadwalPerHari[hari].length === 0) {
@@ -8592,14 +8586,142 @@ function renderJadwalAesthetic() {
     `;
 }
 
+
+let timerSimpanJadwal = null;
+
 function ubahInputJadwal(hari, index, field, nilai) {
-    if (!jadwalPerHari[hari] || !jadwalPerHari[hari][index]) return;
+    if (!jadwalPerHari[hari] ||
+        !jadwalPerHari[hari][index]) return;
 
     jadwalPerHari[hari][index][field] =
-        field === "durasi" && nilai !== ""
+        field === 'durasi' && nilai !== ''
             ? Number(nilai)
             : nilai;
+
+    clearTimeout(timerSimpanJadwal);
+
+    timerSimpanJadwal = setTimeout(function () {
+        simpanJadwalPembelajaranKeServer();
+    }, 800);
 }
+
+
+async function simpanJadwalPembelajaranKeServer() {
+    const rows = [];
+
+    const daftarHari = [
+        'Senin', 'Selasa', 'Rabu',
+        'Kamis', 'Jumat', 'Sabtu'
+    ];
+
+    daftarHari.forEach(hari => {
+        (jadwalPerHari[hari] || []).forEach(item => {
+            rows.push({
+                hari: hari,
+                kelas: item.kelas || '',
+                durasi: item.durasi ?? '',
+                pukul: item.pukul || ''
+            });
+        });
+    });
+
+    try {
+        const result = await kirimAutoSave_(
+            MASTER_API_URL,
+            {
+                action: 'saveJadwalPembelajaran',
+                rows: rows
+            },
+            'Jadwal Pembelajaran'
+        );
+
+        return result;
+    } catch (error) {
+        console.error(
+            '[Jadwal] Gagal menyimpan:',
+            error
+        );
+        throw error;
+    }
+}
+
+
+async function muatJadwalPembelajaranDariServer() {
+    try {
+        const response = await fetch(
+            MASTER_API_URL +
+            '?action=jadwalPembelajaran&ts=' +
+            Date.now(),
+            {
+                method: 'GET',
+                cache: 'no-store'
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error('HTTP ' + response.status);
+        }
+
+        const result = await response.json();
+
+        if (!result.success) {
+            throw new Error(
+                result.message || 'Gagal memuat jadwal.'
+            );
+        }
+
+        const daftarHari = [
+            'Senin', 'Selasa', 'Rabu',
+            'Kamis', 'Jumat', 'Sabtu'
+        ];
+
+        jadwalPerHari = {};
+
+        daftarHari.forEach(hari => {
+            jadwalPerHari[hari] = [];
+        });
+
+        (result.data || []).forEach(item => {
+            if (!jadwalPerHari[item.hari]) return;
+
+            jadwalPerHari[item.hari].push({
+                kelas: item.kelas || '',
+                durasi: item.durasi || '',
+                pukul: item.pukul || ''
+            });
+        });
+
+        daftarHari.forEach(hari => {
+            if (jadwalPerHari[hari].length === 0) {
+                jadwalPerHari[hari].push({
+                    kelas: '',
+                    durasi: '',
+                    pukul: ''
+                });
+            }
+        });
+
+        // Render hanya setelah data server selesai dimuat.
+        const halamanJadwal = document.querySelector(
+            '.nav-item.active[data-page="jadwal"]'
+        );
+
+        if (halamanJadwal) {
+            renderJadwalAesthetic();
+        }
+
+        console.log('[Jadwal] Data berhasil dimuat.');
+
+    } catch (error) {
+        console.error('[Jadwal] Gagal memuat:', error);
+        alert(
+            'Jadwal gagal dimuat dari spreadsheet. ' +
+            'Periksa koneksi API dan Apps Script.'
+        );
+    }
+}
+
+
 
 function tambahBarisJadwalLangsung(hari) {
     if (!Array.isArray(jadwalPerHari[hari])) {
@@ -8613,7 +8735,11 @@ function tambahBarisJadwalLangsung(hari) {
     });
 
     renderJadwalAesthetic();
+
+    // Simpan setelah baris berhasil ditambahkan.
+    simpanJadwalPembelajaranKeServer();
 }
+
 
 function hapusBarisJadwalLangsung(hari, index) {
     if (!Array.isArray(jadwalPerHari[hari])) return;
@@ -8629,7 +8755,11 @@ function hapusBarisJadwalLangsung(hari, index) {
     }
 
     renderJadwalAesthetic();
+
+    // Simpan setelah baris dihapus.
+    simpanJadwalPembelajaranKeServer();
 }
+
 
 
 let activeEditHari = "Senin";
